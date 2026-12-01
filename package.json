@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "backend/app.js",
   "scripts": {
+    "postinstall": "prisma generate --schema backend/prisma/schema.prisma",
     "start": "node backend/app.js",
     "admin": "npm --prefix frontend run dev",
     "dev": "node --watch backend/app.js",
@@ -32,9 +33,7 @@
     "multer": "^2.5.0",
     "nodemailer": "^10.3.1",
     "pdfkit": "^0.20.2",
+    "prisma": "^5.22.0",
     "razorpay": "^2.9.8"
-  },
-  "devDependencies": {
-    "prisma": "^5.22.0"
   }
 }

@@ -1,10 +1,24 @@
 const express = require("express");
+const multer = require("multer");
 const { authenticate, requireAdmin } = require("../middleware/auth");
 const { AppError } = require("../middleware/error");
 const { getCurrentStoreSettings, saveStoreSettings } = require("../utils/storeSettings");
+const { uploadToCloudinary } = require("../utils/cloudinary");
+const { memoryStorage } = multer;
 
 const router = express.Router();
 const maxPaise = 2_147_483_647;
+const logoUpload = multer({
+  storage: memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter(req, file, callback) {
+    if (/^image\/(jpeg|png|webp|gif)$/.test(file.mimetype)) {
+      callback(null, true);
+      return;
+    }
+    callback(new AppError("Brand logo must be a JPEG, PNG, WEBP, or GIF image", 400));
+  },
+});
 const allowedFields = new Set([
   "shippingChargePaise",
   "codChargePaise",
@@ -66,9 +80,36 @@ router.get("/store-settings", authenticate, requireAdmin, async (req, res, next)
   }
 });
 
-router.put("/store-settings", authenticate, requireAdmin, async (req, res, next) => {
+router.put("/store-settings", authenticate, requireAdmin, logoUpload.single("logo"), async (req, res, next) => {
   try {
-    const changes = validateStoreSettingsChanges(req.body);
+    let body = req.body;
+    if (typeof req.body.settings === "string") {
+      try {
+        body = JSON.parse(req.body.settings);
+      } catch {
+        throw new AppError("Store settings are invalid", 400);
+      }
+    }
+    const changes = validateStoreSettingsChanges(body);
+    if (req.file) {
+      if (req.file.size > 5 * 1024 * 1024) {
+        throw new AppError("Brand logo must be 5 MB or smaller", 400);
+      }
+      const upload = await uploadToCloudinary(req.file.buffer, "ecommerce_branding");
+      if (!upload?.secure_url) {
+        throw new AppError("Cloudinary did not return a secure logo URL", 502);
+      }
+      let secureLogoUrl;
+      try {
+        secureLogoUrl = new URL(upload.secure_url);
+      } catch {
+        throw new AppError("Cloudinary returned an invalid logo URL", 502);
+      }
+      if (secureLogoUrl.protocol !== "https:") {
+        throw new AppError("Cloudinary returned an insecure logo URL", 502);
+      }
+      changes.logoUrl = upload.secure_url;
+    }
     const settings = await saveStoreSettings(changes);
     res.json({ success: true, settings });
   } catch (err) {

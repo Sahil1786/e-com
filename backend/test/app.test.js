@@ -20,6 +20,8 @@ const { requireCustomer } = require("../src/middleware/auth");
 const { assertSurfaceRole } = require("../src/controllers/login");
 const { rateLimit } = require("express-rate-limit");
 const { otpRateLimitKey } = require("../src/middleware/rateLimit");
+const { validateStoreSettingsChanges } = require("../src/controllers/storeSettings");
+const { assertOneTimeCouponAvailable } = require("../src/utils/couponRedemptions");
 
 async function listen(t, application = app) {
   const server = application.listen(0);
@@ -51,6 +53,43 @@ test("publishes payment availability without exposing provider secrets", async (
   assert.equal("razorpayKeyId" in payload.payments, true);
   assert.equal(payload.shippingChargePaise, 9900);
   assert.equal(payload.codChargePaise, 10000);
+});
+
+test("validates HTTPS store logo URLs", () => {
+  assert.equal(
+    validateStoreSettingsChanges({ logoUrl: "https://res.cloudinary.com/store/logo.png" }).logoUrl,
+    "https://res.cloudinary.com/store/logo.png"
+  );
+  assert.throws(
+    () => validateStoreSettingsChanges({ logoUrl: "http://example.com/logo.png" }),
+    /valid HTTPS URL/
+  );
+});
+
+test("blocks a customer's second redemption of a one-time coupon", async () => {
+  const coupon = { id: "coupon-id", isOneTime: true };
+  const client = {
+    couponRedemption: {
+      findFirst: async () => ({ id: "redemption-id" }),
+    },
+    order: {
+      findFirst: async () => null,
+    },
+  };
+  await assert.rejects(
+    assertOneTimeCouponAvailable(client, coupon, "customer-id"),
+    (error) => error.statusCode === 409 && /already been used/.test(error.message)
+  );
+  await assert.doesNotReject(
+    assertOneTimeCouponAvailable(client, { ...coupon, isOneTime: false }, "customer-id")
+  );
+  await assert.rejects(
+    assertOneTimeCouponAvailable({
+      couponRedemption: { findFirst: async () => null },
+      order: { findFirst: async () => ({ id: "previous-order" }) },
+    }, coupon, "customer-id"),
+    (error) => error.statusCode === 409
+  );
 });
 
 test("renders branded, escaped customer email HTML", () => {

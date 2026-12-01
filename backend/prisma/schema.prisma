@@ -18,6 +18,7 @@ model User {
   cartItems    CartItem[]
   orders       Order[]
   addresses    UserAddress[]
+  couponRedemptions CouponRedemption[]
   createdAt    DateTime   @default(now())
 }
 
@@ -59,6 +60,8 @@ model Product {
   price       Int?
   quantity    Int?
   category    String?
+  categories  String[]    @default([])
+  externalUrl String?
 
   // Made optional (?) so existing products don't crash Prisma:
   pricePaise  Int?        // Base price before GST in paise
@@ -106,10 +109,27 @@ model Coupon {
   productId        String?   @db.ObjectId // Null = whole cart
   isActive         Boolean   @default(true)
   isVisible        Boolean   @default(true)
+  isOneTime        Boolean   @default(false)
   
   product          Product?  @relation(fields: [productId], references: [id])
   orders           Order[]
+  redemptions      CouponRedemption[]
   createdAt        DateTime  @default(now())
+}
+
+model CouponRedemption {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  couponId  String   @db.ObjectId
+  userId    String   @db.ObjectId
+  orderId   String   @unique @db.ObjectId
+  createdAt DateTime @default(now())
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([couponId, userId])
+  @@index([userId, createdAt])
 }
 
 model StoreSettings {
@@ -171,6 +191,7 @@ model Order {
 
   user                User        @relation(fields: [userId], references: [id])
   coupon              Coupon?     @relation(fields: [couponId], references: [id])
+  couponRedemption    CouponRedemption?
   items               OrderItem[]
   events              OrderEvent[]
   inventoryMovements  ProductInventoryMovement[]

@@ -2,8 +2,11 @@ const express = require("express");
 const prisma = require("../prisma");
 const { authenticate, requireAdmin } = require("../middleware/auth");
 const { AppError } = require("../middleware/error");
-const { getDateRange, summarizeCollections } = require("../utils/collectionReport");
-// Remove the old require('../utils/analytics') if it's there
+const {
+  getDateRange,
+  summarizeCollections,
+  summarizeAnalyticsEvents,
+} = require("../utils/collectionReport");
 
 const router = express.Router();
 

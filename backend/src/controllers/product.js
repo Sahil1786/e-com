@@ -61,6 +61,7 @@ function formatProductWithStock(product) {
 
   return {
     ...product,
+    categories: normalizeProductCategories(product.categories, product.category),
     imageUrls: Array.isArray(product.imageUrls)
       ? product.imageUrls
       : product.imageUrl && product.mediaType !== "video"
@@ -71,6 +72,68 @@ function formatProductWithStock(product) {
     canBuy: availableStock > 0,
     stockStatus, // "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK"
   };
+}
+
+function normalizeProductCategories(categories, category) {
+  const values = [
+    ...(Array.isArray(categories) ? categories : []),
+    ...(typeof category === "string" ? [category] : []),
+  ];
+  const seen = new Set();
+  return values.reduce((result, value) => {
+    if (typeof value !== "string") return result;
+    const trimmed = value.trim();
+    const key = trimmed.toLocaleLowerCase();
+    if (!trimmed || trimmed.length > 60 || seen.has(key)) return result;
+    seen.add(key);
+    result.push(trimmed);
+    return result;
+  }, []);
+}
+
+function parseProductCategories(value, legacyCategory) {
+  let categories;
+  if (value === undefined) {
+    if (legacyCategory !== undefined && typeof legacyCategory !== "string") {
+      throw new AppError("Product category must be a string", 400);
+    }
+    categories = typeof legacyCategory === "string" && legacyCategory.trim()
+      ? [legacyCategory]
+      : [];
+  } else if (Array.isArray(value)) {
+    categories = value;
+  } else {
+    try {
+      categories = JSON.parse(value);
+    } catch {
+      throw new AppError("Product categories must be a valid list", 400);
+    }
+  }
+  if (!Array.isArray(categories) || categories.some((category) => typeof category !== "string")) {
+    throw new AppError("Product categories must be a list of names", 400);
+  }
+  if (categories.length > 20 || categories.some((category) => category.trim().length > 60)) {
+    throw new AppError("A product can have up to 20 categories, each no longer than 60 characters", 400);
+  }
+  return normalizeProductCategories(categories);
+}
+
+function parseExternalUrl(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new AppError("Product URL must be a string", 400);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 2048) throw new AppError("Product URL must be 2048 characters or fewer", 400);
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new AppError("Product URL must be a valid HTTP or HTTPS URL", 400);
+  }
+  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new AppError("Product URL must be a valid HTTP or HTTPS URL", 400);
+  }
+  return parsed.toString();
 }
 
 function productUploads() {
@@ -211,6 +274,8 @@ router.post(
   async (req, res, next) => {
     try {
       const { name, description, category, pricePaise, gstRate, hsnCode, stock } = req.body;
+      const categories = parseProductCategories(req.body.categories, category);
+      const externalUrl = parseExternalUrl(req.body.externalUrl);
       const gst = Number(gstRate);
       const price = Number(pricePaise);
       const initialStock = Number(stock ?? 0);
@@ -250,7 +315,9 @@ router.post(
           data: {
             name: name.trim(),
             description: description || "",
-            category: category?.trim() || null,
+            category: categories[0] || null,
+            categories,
+            externalUrl: externalUrl ?? null,
             pricePaise: price,
             gstRate: gst,
             hsnCode: hsnCode || "9983",
@@ -294,6 +361,15 @@ router.put(
       if (!existing) throw new AppError("Product not found", 404);
 
       const { name, description, category, pricePaise, gstRate, hsnCode, stock } = req.body;
+      const categories = req.body.categories !== undefined || category !== undefined
+        ? parseProductCategories(req.body.categories, category)
+        : normalizeProductCategories(existing.categories, existing.category);
+      const externalUrl = parseExternalUrl(req.body.externalUrl);
+      const categoryData = {
+        category: categories[0] || null,
+        categories,
+        ...(externalUrl !== undefined ? { externalUrl } : {}),
+      };
       const nextPrice = pricePaise !== undefined ? Number(pricePaise) : existing.pricePaise;
       const currentStock = existing.stock ?? existing.quantity ?? 0;
       if (stock !== undefined && Number(stock) !== currentStock) {
@@ -334,7 +410,7 @@ router.put(
           data: {
             name: name !== undefined ? name.trim() : existing.name,
             description: description ?? existing.description,
-            category: category !== undefined ? (category.trim() || null) : existing.category,
+            ...categoryData,
             pricePaise: nextPrice,
             gstRate: gst,
             hsnCode: hsnCode ?? existing.hsnCode,
@@ -357,7 +433,7 @@ router.put(
         data: {
           name: name !== undefined ? name.trim() : existing.name,
           description: description ?? existing.description,
-          category: category !== undefined ? (category.trim() || null) : existing.category,
+          ...categoryData,
           pricePaise: nextPrice,
           gstRate: gst,
           hsnCode: hsnCode ?? existing.hsnCode,

@@ -9,6 +9,7 @@ const {
 } = require("../utils/orderWorkflow");
 const { getCurrentStoreSettings } = require("../utils/storeSettings");
 const { AppError } = require("../middleware/error");
+const { assertOneTimeCouponAvailable } = require("../utils/couponRedemptions");
 
 const router = express.Router();
 const maxInteger = 2_147_483_647;
@@ -55,6 +56,7 @@ router.post("/coupons/preview", authenticate, async (req, res, next) => {
     }
     if (activeItems.length === 0) throw new AppError("Your cart is empty");
     if (coupon) {
+      await assertOneTimeCouponAvailable(prisma, coupon, req.user.id);
       validateCoupon(coupon, activeItems, activeItems.reduce((sum, item) => {
         const unitPricePaise = item.product.pricePaise ?? Math.round((item.product.price || 0) * 100);
         return sum + unitPricePaise * item.quantity;
@@ -95,15 +97,42 @@ router.get("/coupons/available", authenticate, async (req, res, next) => {
         maxDiscountPaise: true,
         usageLimit: true,
         usedCount: true,
+        isOneTime: true,
         expiresAt: true,
       },
       orderBy: { createdAt: "desc" },
     });
-    const coupons = allVisibleCoupons.filter((coupon) =>
+    const availableCoupons = allVisibleCoupons.filter((coupon) =>
       coupon.isVisible !== false &&
       (!coupon.expiresAt || coupon.expiresAt > now) &&
       (coupon.usageLimit === null || coupon.usageLimit === undefined ||
         coupon.usedCount < coupon.usageLimit)
+    );
+    const oneTimeCouponIds = availableCoupons
+      .filter((coupon) => coupon.isOneTime)
+      .map((coupon) => coupon.id);
+    const [redemptions, priorOrders] = oneTimeCouponIds.length
+      ? await Promise.all([
+          prisma.couponRedemption.findMany({
+            where: { couponId: { in: oneTimeCouponIds }, userId: req.user.id },
+            select: { couponId: true },
+          }),
+          prisma.order.findMany({
+            where: {
+              couponId: { in: oneTimeCouponIds },
+              userId: req.user.id,
+              status: { not: "PENDING" },
+            },
+            select: { couponId: true },
+          }),
+        ])
+      : [[], []];
+    const redeemedCouponIds = new Set([
+      ...redemptions.map((redemption) => redemption.couponId),
+      ...priorOrders.map((order) => order.couponId),
+    ]);
+    const coupons = availableCoupons.filter((coupon) =>
+      !coupon.isOneTime || !redeemedCouponIds.has(coupon.id)
     );
     res.json({ success: true, coupons });
   } catch (err) {
@@ -135,13 +164,15 @@ router.post("/coupons", authenticate, requireAdmin, async (req, res, next) => {
       productId,
       isActive = true,
       isVisible = true,
+      isOneTime = false,
     } = req.body;
     if (typeof code !== "string" || !/^[A-Z0-9_-]{2,32}$/i.test(code.trim()) ||
         !["PERCENT", "FLAT"].includes(type)) {
       throw new AppError("Enter a 2–32 character coupon code and a valid coupon type", 400);
     }
-    if (typeof isActive !== "boolean" || typeof isVisible !== "boolean") {
-      throw new AppError("isActive and isVisible must be booleans", 400);
+    if (typeof isActive !== "boolean" || typeof isVisible !== "boolean" ||
+        typeof isOneTime !== "boolean") {
+      throw new AppError("isActive, isVisible, and isOneTime must be booleans", 400);
     }
     const numericValue = Number(value);
     if (!Number.isSafeInteger(numericValue) || numericValue <= 0 || numericValue > maxInteger ||
@@ -180,6 +211,7 @@ router.post("/coupons", authenticate, requireAdmin, async (req, res, next) => {
         productId: productId || null,
         isActive,
         isVisible,
+        isOneTime,
       },
     });
     res.status(201).json({ success: true, coupon });
@@ -196,6 +228,7 @@ router.put("/coupons/:id", authenticate, requireAdmin, async (req, res, next) =>
     const {
       isActive,
       isVisible,
+      isOneTime,
       value,
       minOrderPaise,
       maxDiscountPaise,
@@ -211,6 +244,9 @@ router.put("/coupons/:id", authenticate, requireAdmin, async (req, res, next) =>
     }
     if (isActive !== undefined && typeof isActive !== "boolean") {
       throw new AppError("isActive must be a boolean", 400);
+    }
+    if (isOneTime !== undefined && typeof isOneTime !== "boolean") {
+      throw new AppError("isOneTime must be a boolean", 400);
     }
     if (minOrderPaise !== undefined &&
         (!Number.isSafeInteger(Number(minOrderPaise)) || Number(minOrderPaise) < 0 || Number(minOrderPaise) > maxInteger)) {
@@ -245,6 +281,7 @@ router.put("/coupons/:id", authenticate, requireAdmin, async (req, res, next) =>
       data: {
         isActive: isActive !== undefined ? Boolean(isActive) : undefined,
         isVisible: isVisible !== undefined ? isVisible : undefined,
+        isOneTime: isOneTime !== undefined ? isOneTime : undefined,
         value: value !== undefined ? Number(value) : undefined,
         minOrderPaise: minOrderPaise !== undefined ? Number(minOrderPaise) : undefined,
         maxDiscountPaise: maxDiscountPaise !== undefined

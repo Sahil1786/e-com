@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1120" viewBox="0 0 1200 1120" role="img" aria-labelledby="title description">
+  <title id="title">Naju's Magic Shop administrator workflow</title>
+  <desc id="description">Administrator setup, OTP login, role verification, seven-day session expiry, dashboard reports, customer directory, order management, product and stock management, and logout flow.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8fbff"/>
+      <stop offset="1" stop-color="#eef4fb"/>
+    </linearGradient>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#102a43"/>
+      <stop offset="1" stop-color="#174b68"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M1 1 11 6 1 11Z" fill="#66829b"/>
+    </marker>
+    <style>
+      text { font-family: Inter, "Segoe UI", Arial, sans-serif; fill: #18324b; }
+      .title { fill: #fff; font-size: 34px; font-weight: 750; }
+      .subtitle { fill: #d7e8f4; font-size: 17px; }
+      .node { fill: #fff; stroke: #d4e1ec; stroke-width: 2; rx: 17; }
+      .success { fill: #e8faf6; stroke: #0e9f91; stroke-width: 2; rx: 17; }
+      .warning { fill: #fff8e9; stroke: #e6a23c; stroke-width: 2; rx: 17; }
+      .heading { font-size: 19px; font-weight: 700; }
+      .body { font-size: 15px; }
+      .small { font-size: 13px; fill: #526b80; }
+      .path { fill: none; stroke: #66829b; stroke-width: 3; marker-end: url(#arrow); }
+      .label { font-size: 13px; font-weight: 700; fill: #526b80; }
+    </style>
+  </defs>
+  <rect width="1200" height="1120" fill="url(#background)"/>
+  <rect width="1200" height="112" fill="url(#header)"/>
+  <text x="54" y="52" class="title">Administrator sign-in and store workflow</text>
+  <text x="56" y="82" class="subtitle">Local development: frontend :5173 or :5174 · backend API :3000</text>
+
+  <rect x="300" y="142" width="600" height="82" class="node"/>
+  <text x="600" y="174" text-anchor="middle" class="heading">1 · Configure and seed the administrator</text>
+  <text x="600" y="200" text-anchor="middle" class="body">Set MAIN_ADMIN_MOBILE and MAIN_ADMIN_PASSWORD (12+ characters), then run npm run seed</text>
+  <path d="M600 224 V257" class="path"/>
+
+  <rect x="300" y="260" width="600" height="95" class="node"/>
+  <text x="600" y="294" text-anchor="middle" class="heading">2 · Open the admin sign-in page</text>
+  <text x="600" y="322" text-anchor="middle" class="body">http://localhost:5173/admin or :5174/admin</text>
+  <text x="600" y="343" text-anchor="middle" class="small">Vite proxies /v1 requests to the backend on port 3000</text>
+  <path d="M600 355 V388" class="path"/>
+
+  <rect x="300" y="391" width="600" height="100" class="node"/>
+  <text x="600" y="425" text-anchor="middle" class="heading">3 · Request and verify the one-time code</text>
+  <text x="600" y="453" text-anchor="middle" class="body">POST /v1/auth/send-otp → POST /v1/auth/verify-otp</text>
+  <text x="600" y="476" text-anchor="middle" class="small">A valid six-digit OTP is required before a session is issued</text>
+  <path d="M600 491 V524" class="path"/>
+
+  <rect x="300" y="527" width="600" height="90" class="success"/>
+  <text x="600" y="562" text-anchor="middle" class="heading">4 · Server verifies ADMIN role</text>
+  <text x="600" y="590" text-anchor="middle" class="body">Sets an HttpOnly cookie and a JWT that expires after 7 days</text>
+  <path d="M600 617 V650" class="path"/>
+
+  <rect x="84" y="653" width="1032" height="188" class="node"/>
+  <text x="600" y="688" text-anchor="middle" class="heading">5 · Administrator workspace</text>
+  <rect x="112" y="711" width="230" height="98" class="success"/>
+  <text x="227" y="746" text-anchor="middle" class="heading">Overview &amp; reports</text>
+  <text x="227" y="775" text-anchor="middle" class="small">Collections, refunds, GST, stock,</text>
+  <text x="227" y="795" text-anchor="middle" class="small">sales by date and top products</text>
+  <rect x="370" y="711" width="205" height="98" class="success"/>
+  <text x="472" y="746" text-anchor="middle" class="heading">Customers</text>
+  <text x="472" y="775" text-anchor="middle" class="small">Search and browse</text>
+  <text x="472" y="795" text-anchor="middle" class="small">50 customers per page</text>
+  <rect x="603" y="711" width="205" height="98" class="success"/>
+  <text x="705" y="746" text-anchor="middle" class="heading">Orders</text>
+  <text x="705" y="775" text-anchor="middle" class="small">Fulfill, track, refund,</text>
+  <text x="705" y="795" text-anchor="middle" class="small">and record COD collection</text>
+  <rect x="836" y="711" width="250" height="98" class="success"/>
+  <text x="961" y="746" text-anchor="middle" class="heading">Products &amp; stock</text>
+  <text x="961" y="775" text-anchor="middle" class="small">Create, edit, remove,</text>
+  <text x="961" y="795" text-anchor="middle" class="small">and update inventory</text>
+  <path d="M600 841 V879" class="path"/>
+
+  <rect x="300" y="882" width="600" height="86" class="warning"/>
+  <text x="600" y="917" text-anchor="middle" class="heading">6 · Sign out or session expires</text>
+  <text x="600" y="945" text-anchor="middle" class="body">Logout clears the cookie; after 7 days, sign in again with OTP</text>
+  <path d="M600 968 V1005" class="path"/>
+
+  <rect x="300" y="1008" width="600" height="72" class="node"/>
+  <text x="600" y="1038" text-anchor="middle" class="heading">Troubleshooting</text>
+  <text x="600" y="1062" text-anchor="middle" class="small">Check DB with npm run db:check; confirm admin mobile; run npm run seed</text>
+</svg>

@@ -4,6 +4,7 @@ const prisma = require("../prisma");
 const config = require("../config");
 const { authenticate, requireAdmin } = require("../middleware/auth");
 const { AppError } = require("../middleware/error");
+const { assertOneTimeCouponAvailable } = require("../utils/couponRedemptions");
 const { calculateCartAndTax, validateCoupon } = require("../utils/gst");
 const { shippingChargeFor } = require("../utils/orderWorkflow");
 const {
@@ -41,7 +42,10 @@ userRouter.post("/shipping/estimate", authenticate, async (req, res, next) => {
       const price = item.product.pricePaise ?? Math.round((item.product.price || 0) * 100);
       return sum + price * item.quantity;
     }, 0);
-    if (couponCode) validateCoupon(coupon, activeItems, subtotalPaise);
+    if (couponCode) {
+      validateCoupon(coupon, activeItems, subtotalPaise);
+      await assertOneTimeCouponAvailable(prisma, coupon, req.user.id);
+    }
     const summary = calculateCartAndTax(activeItems, coupon, state);
     const storeSettings = await getCurrentStoreSettings();
     const shippingChargePaise = shippingChargeFor(summary, storeSettings);

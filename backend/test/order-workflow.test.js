@@ -307,13 +307,16 @@ test("restores reserved inventory on cancellation", async () => {
   assert.equal(movement.actor, "ADMIN");
 });
 
-test("records an incoming inventory movement when setting stock", async () => {
+test("records incoming and outgoing movements when setting stock", async () => {
   const movementEntries = [];
   const product = { ...productA, stock: 5 };
   const tx = {
     product: {
       findUnique: async () => product,
-      updateMany: async () => ({ count: 1 }),
+      updateMany: async ({ data }) => {
+        product.stock = data.stock;
+        return { count: 1 };
+      },
     },
     productInventoryMovement: {
       create: async ({ data }) => movementEntries.push(data),
@@ -327,12 +330,22 @@ test("records an incoming inventory movement when setting stock", async () => {
     reference: "INV-001",
     increaseType: "RESTOCK_IN",
   });
-  assert.equal(movementEntries.length, 1);
+  await setProductStock(tx, {
+    productId: productA.id,
+    stock: 6,
+    actor: "admin-id",
+    note: "Count correction",
+  });
+  assert.equal(movementEntries.length, 2);
   assert.equal(movementEntries[0].type, "RESTOCK_IN");
   assert.equal(movementEntries[0].quantity, 3);
   assert.equal(movementEntries[0].stockBefore, 5);
   assert.equal(movementEntries[0].stockAfter, 8);
   assert.equal(movementEntries[0].reference, "INV-001");
+  assert.equal(movementEntries[1].type, "MANUAL_OUT");
+  assert.equal(movementEntries[1].quantity, 2);
+  assert.equal(movementEntries[1].stockBefore, 8);
+  assert.equal(movementEntries[1].stockAfter, 6);
 });
 
 test("rejects checkout if stock changed before reservation", async () => {

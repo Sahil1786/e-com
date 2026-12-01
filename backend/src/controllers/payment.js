@@ -1346,6 +1346,7 @@ const config = require("../config");
 const { authenticate } = require("../middleware/auth");
 const { calculateCartAndTax, validateCoupon } = require("../utils/gst");
 const { AppError } = require("../middleware/error");
+const { assertOneTimeCouponAvailable } = require("../utils/couponRedemptions");
 const {
   isObjectId,
   validateShippingAddress,
@@ -1401,12 +1402,13 @@ function assertCheckoutStock(items) {
   }
 }
 
-async function getCoupon(code, items, subtotalPaise) {
+async function getCoupon(code, items, subtotalPaise, userId) {
   if (!code) return null;
   const coupon = await prisma.coupon.findUnique({
     where: { code: String(code).trim().toUpperCase() },
   });
   validateCoupon(coupon, items, subtotalPaise);
+  await assertOneTimeCouponAvailable(prisma, coupon, userId);
   return coupon;
 }
 
@@ -1450,7 +1452,7 @@ function orderData({
   };
 }
 
-async function incrementCouponUsage(tx, couponId) {
+async function incrementCouponUsage(tx, couponId, userId, orderId) {
   if (!couponId) return;
   const coupon = await tx.coupon.findUnique({ where: { id: couponId } });
   if (!coupon || !coupon.isActive || (coupon.expiresAt && coupon.expiresAt < new Date()) ||
@@ -1458,11 +1460,22 @@ async function incrementCouponUsage(tx, couponId) {
         coupon.usedCount >= coupon.usageLimit)) {
     throw new AppError("Coupon is no longer available", 409);
   }
+  await assertOneTimeCouponAvailable(tx, coupon, userId, orderId);
   const updated = await tx.coupon.updateMany({
     where: { id: couponId, isActive: true, usedCount: coupon.usedCount },
     data: { usedCount: { increment: 1 } },
   });
   if (updated.count !== 1) throw new AppError("Coupon was just used; please retry", 409);
+  if (coupon.isOneTime) {
+    try {
+      await tx.couponRedemption.create({ data: { couponId, userId, orderId } });
+    } catch (error) {
+      if (error.code === "P2002") {
+        throw new AppError("This one-time coupon has already been used by your account", 409);
+      }
+      throw error;
+    }
+  }
 }
 
 function safeEqualHex(expected, actual) {
@@ -1646,7 +1659,7 @@ async function processCapturedPayment({
           orderId: freshOrder.id,
           actor: "RAZORPAY_WEBHOOK",
         });
-        await incrementCouponUsage(tx, freshOrder.couponId);
+        await incrementCouponUsage(tx, freshOrder.couponId, freshOrder.userId, freshOrder.id);
 
         if (freshOrder.checkoutMode === "CART") {
           await tx.cartItem.deleteMany({
@@ -1694,7 +1707,7 @@ async function processCapturedPayment({
       try {
         const refund = await razorpay.payments.refund(razorpayPaymentId, {
           amount: order.totalAmountPaise,
-          notes: { internalOrderId: order.id, reason: "Inventory unavailable after payment" },
+          notes: { internalOrderId: order.id, reason: "Order could not be completed after payment" },
         });
         const refundedOrder = await prisma.order.updateMany({
           where: { id: order.id, status: { in: ["PENDING", "CANCEL_REQUESTED", "CANCELLED"] } },
@@ -1705,7 +1718,7 @@ async function processCapturedPayment({
             razorpaySignature: razorpaySignature || undefined,
             paidAt: new Date(),
             refundedAmountPaise: order.totalAmountPaise,
-            refundReason: "Payment automatically refunded because inventory was unavailable",
+            refundReason: "Payment automatically refunded because the order could not be completed",
             refundIds: { push: refund.id },
           },
         });
@@ -1716,7 +1729,7 @@ async function processCapturedPayment({
                 orderId: order.id,
                 type: "PAYMENT_CONFIRMED",
                 status: "REFUNDED",
-                message: `Razorpay ${payment.method || "online"} payment was captured, then automatically refunded because inventory was unavailable.`,
+                message: `Razorpay ${payment.method || "online"} payment was captured, then automatically refunded because the order could not be completed.`,
                 amountPaise: order.totalAmountPaise,
                 paymentMethod: order.paymentMethod,
                 paymentInstrument: payment.method || null,
@@ -1727,7 +1740,7 @@ async function processCapturedPayment({
                 orderId: order.id,
                 type: "PAYMENT_REFUNDED",
                 status: "REFUNDED",
-                message: "Captured payment was automatically refunded because inventory was unavailable.",
+                message: "Captured payment was automatically refunded because the order could not be completed.",
                 amountPaise: order.totalAmountPaise,
                 paymentMethod: order.paymentMethod,
                 paymentInstrument: payment.method || null,
@@ -1767,7 +1780,8 @@ router.post("/checkout/create-order", checkoutLimiter, authenticate, async (req,
       items.reduce(
         (sum, item) => sum + (item.product.pricePaise ?? Math.round((item.product.price || 0) * 100)) * item.quantity,
         0
-      )
+      ),
+      req.user.id
     );
     const summary = calculateCartAndTax(items, coupon, address.state);
     const metrics = calculatePackageMetrics(items);
@@ -1960,7 +1974,8 @@ codRouter.post("/orders/cod", checkoutLimiter, authenticate, async (req, res, ne
       items.reduce(
         (sum, item) => sum + (item.product.pricePaise ?? Math.round((item.product.price || 0) * 100)) * item.quantity,
         0
-      )
+      ),
+      req.user.id
     );
     const summary = calculateCartAndTax(items, coupon, address.state);
     const metrics = calculatePackageMetrics(items);
@@ -1992,7 +2007,7 @@ codRouter.post("/orders/cod", checkoutLimiter, authenticate, async (req, res, ne
         orderId: created.id,
         actor: req.user.id,
       });
-      await incrementCouponUsage(tx, coupon?.id);
+      await incrementCouponUsage(tx, coupon?.id, req.user.id, created.id);
       await recordOrderEvent(tx, {
         orderId: created.id,
         type: "ORDER_CONFIRMED",
