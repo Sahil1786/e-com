@@ -1,3 +1,4 @@
+
 // const dotenv = require("dotenv");
 // const path = require("path");
 // const express = require("express");
@@ -42,29 +43,38 @@
 //   "http://127.0.0.1:5173",
 //   "http://localhost:3000",
 //   "http://127.0.0.1:5174",
-// "  http://localhost:5173/"
+//   "https://naju-phi.vercel.app"
 // ];
 
-// const allowedOrigins = config.nodeEnv === "production"
-//   ? config.allowedOrigins
-//   : [...defaultOrigins, ...config.allowedOrigins];
+// // Always include defaultOrigins even in production
+// const allowedOrigins = [
+//   ...defaultOrigins, 
+//   ...(Array.isArray(config.allowedOrigins) ? config.allowedOrigins : [])
+// ];
+
 // app.get("/", (req, res) => {
 //   res.send("Welcome to the BusyBox API!");
 // });
 // app.get("/health", (req, res) => {
 //   res.json({ success: true });
 // });
+
+// // Extremely forgiving CORS configuration
 // app.use(
 //   cors({
 //     origin: function (origin, callback) {
+//       // Allow requests with no origin (e.g., mobile apps, proxies)
 //       if (!origin) {
 //         return callback(null, true);
 //       }
 
-//       if (allowedOrigins.includes(origin)) {
+//       // Allow if it is in our array OR if it is any Vercel domain
+//       if (allowedOrigins.includes(origin) || origin.endsWith(".vercel.app")) {
 //         callback(null, true);
 //       } else {
-//         return callback(new AppError("Origin is not allowed", 403));
+//         // Logs exactly what URL was blocked so you can debug it in Render logs
+//         console.error(`CORS BLOCKED ORIGIN: "${origin}"`);
+//         return callback(new AppError(`Origin is not allowed by CORS: ${origin}`, 403));
 //       }
 //     },
 //     credentials: true,
@@ -107,7 +117,7 @@
 //   if (config.nodeEnv === "production") {
 //     const required = {
 //       DATABASE_URL: process.env.DATABASE_URL,
-//       ALLOWED_ORIGINS: config.allowedOrigins.length > 0,
+//       ALLOWED_ORIGINS: allowedOrigins.length > 0,
 //       MAIN_ADMIN_EMAIL_OR_MOBILE: config.mainAdmin.email || config.mainAdmin.mobile,
 //       MAIN_ADMIN_PASSWORD: process.env.MAIN_ADMIN_PASSWORD,
 //       MSG91_AUTH_KEY: config.msg91.authKey,
@@ -189,6 +199,7 @@
 // }
 
 // module.exports = { app, start };
+
 const dotenv = require("dotenv");
 const path = require("path");
 const express = require("express");
@@ -199,11 +210,10 @@ const helmet = require("helmet");
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
 
 const mainRouter = require("./src/routes/index.js");
-const { errorHandler } = require("./src/middleware/error.js");
+const { AppError, errorHandler } = require("./src/middleware/error.js");
 const config = require("./src/config.js");
 const prisma = require("./src/prisma.js");
 const { apiLimiter } = require("./src/middleware/rateLimit.js");
-const { AppError } = require("./src/middleware/error.js");
 const { isConfigured: emailConfigured } = require("./src/utils/email.js");
 const { loadStoreSettings } = require("./src/utils/storeSettings.js");
 
@@ -215,57 +225,75 @@ function sanitizeErrorMessage(error) {
     .replace(/mongodb(?:\+srv)?:\/\/[^\s"'<>]+/gi, "[redacted MongoDB connection URL]");
 }
 
+function normalizeOrigin(url) {
+  return String(url || "").trim().replace(/\/+$/, "");
+}
+
 app.use(helmet());
 if (config.trustProxy > 0) app.set("trust proxy", config.trustProxy);
-app.use(express.json({
-  limit: "1mb",
-  verify: (req, res, body) => {
-    if (req.originalUrl.split("?")[0] === "/v1/webhooks/razorpay") {
-      req.rawBody = Buffer.from(body);
-    }
-  },
-}));
+
+app.use(
+  express.json({
+    limit: "1mb",
+    verify: (req, res, body) => {
+      if (req.originalUrl.split("?")[0] === "/v1/webhooks/razorpay") {
+        req.rawBody = Buffer.from(body);
+      }
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use(cookieParser());
 
-const defaultOrigins = [
+const devOrigins = [
   "http://localhost:5173",
   "http://127.0.0.1:5173",
   "http://localhost:3000",
   "http://127.0.0.1:5174",
-  "https://naju-phi.vercel.app"
 ];
 
-// Always include defaultOrigins even in production
-const allowedOrigins = [
-  ...defaultOrigins, 
-  ...(Array.isArray(config.allowedOrigins) ? config.allowedOrigins : [])
+const prodOrigins = [
+  "https://naju-phi.vercel.app",
+  "https://e-com-frontend.sahilkaitha2.workers.dev",
+  "https://najumagicaccadamy.in",
+  "https://www.najumagicaccadamy.in",
 ];
+
+const envOrigins = (Array.isArray(config.allowedOrigins) ? config.allowedOrigins : [])
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const allowedOrigins = Array.from(
+  new Set(
+    config.nodeEnv === "production"
+      ? [...prodOrigins, ...envOrigins]
+      : [...devOrigins, ...prodOrigins, ...envOrigins]
+  )
+);
 
 app.get("/", (req, res) => {
   res.send("Welcome to the BusyBox API!");
 });
+
 app.get("/health", (req, res) => {
   res.json({ success: true });
 });
 
-// Extremely forgiving CORS configuration
 app.use(
   cors({
     origin: function (origin, callback) {
-      // Allow requests with no origin (e.g., mobile apps, proxies)
+      // Allow requests with no Origin header (health checks, webhooks, server-to-server)
       if (!origin) {
         return callback(null, true);
       }
 
-      // Allow if it is in our array OR if it is any Vercel domain
-      if (allowedOrigins.includes(origin) || origin.endsWith(".vercel.app")) {
-        callback(null, true);
-      } else {
-        // Logs exactly what URL was blocked so you can debug it in Render logs
-        console.error(`CORS BLOCKED ORIGIN: "${origin}"`);
-        return callback(new AppError(`Origin is not allowed by CORS: ${origin}`, 403));
+      const normalized = normalizeOrigin(origin);
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
       }
+
+      console.error(`CORS BLOCKED ORIGIN: "${origin}"`);
+      return callback(new AppError(`Origin is not allowed by CORS: ${origin}`, 403));
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
@@ -293,12 +321,18 @@ async function start() {
   ) {
     throw new Error("MSG91_OTP_EXPIRY_MINUTES must be between 1 and 15");
   }
-  if (!Number.isSafeInteger(config.shippingChargePaise) || config.shippingChargePaise < 0 ||
-      config.shippingChargePaise > 2_147_483_647) {
+  if (
+    !Number.isSafeInteger(config.shippingChargePaise) ||
+    config.shippingChargePaise < 0 ||
+    config.shippingChargePaise > 2_147_483_647
+  ) {
     throw new Error("SHIPPING_CHARGE_PAISE must be a non-negative integer amount in paise");
   }
-  if (!Number.isSafeInteger(config.codChargePaise) || config.codChargePaise < 0 ||
-      config.codChargePaise > 2_147_483_647) {
+  if (
+    !Number.isSafeInteger(config.codChargePaise) ||
+    config.codChargePaise < 0 ||
+    config.codChargePaise > 2_147_483_647
+  ) {
     throw new Error("COD_CHARGE_PAISE must be a non-negative integer amount in paise");
   }
   if (config.mainAdmin.mobile && !/^[6-9]\d{9}$/.test(config.mainAdmin.mobile)) {
@@ -307,7 +341,7 @@ async function start() {
   if (config.nodeEnv === "production") {
     const required = {
       DATABASE_URL: process.env.DATABASE_URL,
-      ALLOWED_ORIGINS: allowedOrigins.length > 0,
+      ALLOWED_ORIGINS: allowedOrigins.length > 0, // Change to envOrigins.length > 0 to require the env var
       MAIN_ADMIN_EMAIL_OR_MOBILE: config.mainAdmin.email || config.mainAdmin.mobile,
       MAIN_ADMIN_PASSWORD: process.env.MAIN_ADMIN_PASSWORD,
       MSG91_AUTH_KEY: config.msg91.authKey,
@@ -343,6 +377,7 @@ async function start() {
       throw new Error("SELLER_STATE must be configured");
     }
   }
+
   try {
     await prisma.$connect();
     console.log("Database connected successfully.");
@@ -350,10 +385,12 @@ async function start() {
   } catch (error) {
     throw new Error(`Database connection failed: ${sanitizeErrorMessage(error)}`, { cause: error });
   }
+
   const server = await new Promise((resolve, reject) => {
     const listener = app.listen(port, () => resolve(listener));
     listener.once("error", reject);
   });
+
   console.log(`Server is running on port ${port}`);
   console.log("Admin sign-in: run `npm run admin` in another terminal; it prints the exact login URL.");
   console.log(
